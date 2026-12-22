@@ -1,0 +1,30 @@
+{
+ "name": "KRAKENLAB",
+ "short_name": "KRAKENLAB",
+ "description": "Cell count, solutions and dilutions, recipes, protocols and links, for the bench. Works offline.",
+ "start_url": "./index.html",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#FAFAFA",
+ "theme_color": "#331C54",
+ "icons": [
+  {
+   "src": "icons/krakenlab-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icons/krakenlab-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icons/krakenlab-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
