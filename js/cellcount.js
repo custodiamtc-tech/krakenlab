@@ -1,14 +1,14 @@
 /* The cell count screen: made for the phone, used at the microscope before going to the hood.
    What is typed is kept in this browser only (CC_KEY); nothing is sent anywhere. The inputs are drawn once (and again
    when the shape changes: a row, a chamber, viability); the results redraw on every key, so typing never loses the cursor. */
-const APP_VERSION = "1.2";
+const APP_VERSION = "1.3";
 const CC_KEY = "bench-tools.cellcount";
 
 const $ = (s, r = document) => r.querySelector(s);
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2400); }
 
-const ccRowBlank = kind => kind === "flask" ? { kind: "flask", fmt: "", mode: "split", split: "", conc: "" } : { kind: "format", fmt: "", wells: "", perWell: "" };
+const ccRowBlank = kind => kind === "flask" ? { kind: "flask", fmt: "", mode: "split", split: "", conc: "", vol: "" } : { kind: "format", fmt: "", wells: "", perWell: "", vol: "" };
 const ccBlank = () => ({ passage: "", chambers: 1, live: Array(CNT_MAX_SQUARES).fill(""), dead: Array(CNT_MAX_SQUARES).fill(""), ratio: 0, viability: false,
                          volMl: "", rows: [ccRowBlank("format")], keepOn: true, at: "" });
 let CC = (() => { try { const o = JSON.parse(localStorage.getItem(CC_KEY)); if (!o || !Array.isArray(o.rows)) return ccBlank();
@@ -24,6 +24,24 @@ const ccFormat = id => (CC_DATA.formats || []).find(f => f.id === id) || null;
 const ccIsWell = f => f && (f.kind === "plate" || f.kind === "transwell");
 const ccUnit = f => !f ? "vessel" : ccIsWell(f) ? "well" : f.kind === "dish" ? "dish" : f.kind === "flask" ? "flask" : "vessel";
 const ccUnits = f => ({ well: "wells", dish: "dishes", flask: "flasks", vessel: "vessels" })[ccUnit(f)];
+// The volume per well, dish or flask: the recommended one (data.js) until another is typed. It is typed in the unit the
+// screen shows for that format (µL below 1 mL), and belongs to the format: choosing another format goes back to its own.
+const ccVolUnit = f => f.seedMl < 1 ? "µL" : "mL";
+const ccVolNum = f => String(+(f.seedMl * (ccVolUnit(f) === "µL" ? 1000 : 1)).toPrecision(6));
+const ccPerUnit = (r, f) => r.kind === "flask" ? `in the ${ccUnit(f)}` : `per ${ccUnit(f)}`;
+const CC_VOL_HIGH = 2, CC_VOL_LOW = 1 / 3, CC_VOL_OFF = 10;   // × the recommended volume: outside high/low is flagged; 10× off is most likely the wrong unit
+function ccVolume(r, f) {
+  const t = ccStrip(r.vol), std = f.seedMl; if (!t) return { ml: std, typed: false, issues: [] };
+  const n = /^(\d+[.,]?\d*|[.,]\d+)$/.test(t) ? num(t) : NaN; if (!(n > 0)) return { ml: NaN, typed: true, issues: [] };
+  const uL = ccVolUnit(f) === "µL", ml = uL ? n / 1000 : n, k = ml / std, issues = [];
+  if (Math.abs(k - 1) < 1e-6) return { ml: std, typed: false, issues };
+  if (k > CC_VOL_HIGH * (1 + 1e-9) || k < CC_VOL_LOW * (1 - 1e-9)) {
+    const other = (uL ? n : n / 1000) / std, unit = (k > CC_VOL_OFF || k < 1 / CC_VOL_OFF) && other <= CC_VOL_OFF && other >= 1 / CC_VOL_OFF;
+    issues.push([k > CC_VOL_OFF || k < 1 / CC_VOL_OFF ? "bad" : "warn", `${cntVol(ml)} ${ccPerUnit(r, f)}, the recommended volume is ${cntVol(std)}. ` +
+      (unit ? `This box is in ${uL ? "µL" : "mL"}: for ${+n.toPrecision(6)} ${uL ? "mL" : "µL"} type ${+(uL ? n * 1000 : n / 1000).toPrecision(6)}.` : k > 1 ? "Check that it fits." : "Check that it covers the cells.")]);
+  }
+  return { ml, typed: true, issues, unit: issues.some(([, t]) => /This box is in/.test(t)) };
+}
 // Passage: +1 when the cells are split
 function ccPassage() { const n = ccInt(CC.passage); if (!isFinite(n)) return null;
   return { txt: `seeded at P${n + 1}`, line: `from P${n}, seeded at P${n + 1}`, seeded: n + 1 }; }
@@ -38,20 +56,22 @@ function ccPlan() {
   Q.rows = CC.rows.map(r => {
     const f = ccFormat(r.fmt), x = { r, f, issues: [], ready: false };
     if (!f) return x;
-    x.seedMl = f.seedMl;
+    const V = ccVolume(r, f);   // V.unit: typed in the wrong unit, so only that is said
+    x.seedMl = V.ml; x.volTyped = V.typed; x.issues = V.issues;
+    const more = V.typed && V.ml < f.seedMl ? " Or use a larger volume." : "", mixIss = () => cntMixIssues(x).map(([lv, t]) => [lv, lv === "bad" ? t + more : t]);
     if (r.kind === "format") {
       x.wells = ccInt(r.wells); x.per = cntCells(r.perWell); x.cm2 = f.areaCm2 ? x.per / f.areaCm2 : NaN;
-      if (!(x.wells > 0) || !(x.per > 0)) return x;
-      Object.assign(x, cntMix(x.per, f.seedMl, x.wells, C.perMl, extra)); x.ready = true;
-      if (has) x.issues = cntMixIssues(x);
+      if (!(x.wells > 0) || !(x.per > 0) || !(x.seedMl > 0)) return x;
+      Object.assign(x, cntMix(x.per, x.seedMl, x.wells, C.perMl, extra)); x.ready = true;
+      if (has && !V.unit) x.issues.push(...mixIss());
     } else if (r.mode === "split") {
-      x.split = num(r.split); if (!(x.split >= 1)) return x;
-      x.suspMl = volOk ? vol / x.split : NaN; x.cells = x.suspMl * C.perMl; x.mediumMl = f.seedMl - x.suspMl; x.ready = volOk;
-      if (volOk && x.suspMl > f.seedMl) x.issues.push(["bad", `a 1:${x.split} split of the ${cntVol(vol)} is ${cntVol(x.suspMl)}: more than the ${cntVol(f.seedMl)} a ${f.name} takes. Use a larger flask or a higher split.`]);
+      x.split = num(r.split); if (!(x.split >= 1) || !(x.seedMl > 0)) return x;
+      x.suspMl = volOk ? vol / x.split : NaN; x.cells = x.suspMl * C.perMl; x.mediumMl = x.seedMl - x.suspMl; x.ready = volOk;
+      if (volOk && x.suspMl > x.seedMl) x.issues.push(["bad", `a 1:${x.split} split of the ${cntVol(vol)} is ${cntVol(x.suspMl)}: more than the ${cntVol(x.seedMl)} ${x.volTyped ? `typed for the ${f.name}` : `a ${f.name} takes`}. Use a larger flask${x.volTyped ? ", a larger volume" : ""} or a higher split.`]);
     } else {
-      x.target = cntCells(r.conc); if (!(x.target > 0)) return x;
-      x.cells = x.target * f.seedMl; x.suspMl = x.cells / C.perMl; x.mediumMl = f.seedMl - x.suspMl; x.mixMl = f.seedMl; x.ready = true;
-      if (has) x.issues = cntMixIssues(x);
+      x.target = cntCells(r.conc); if (!(x.target > 0) || !(x.seedMl > 0)) return x;
+      x.cells = x.target * x.seedMl; x.suspMl = x.cells / C.perMl; x.mediumMl = x.seedMl - x.suspMl; x.mixMl = x.seedMl; x.ready = true;
+      if (has && !V.unit) x.issues.push(...cntMixIssues(x));
     }
     return x;
   });
@@ -76,9 +96,11 @@ function ccText(Q) {
   if (CC.viability) L.push(`Dead per square: ${sqList(CC.dead)}`);
   L.push(`Cells : trypan blue ${C.ratio.txt} (×${C.ratio.factor})`);
   L.push(`${cntSci(C.perMl)} live cells/mL${CC.viability && isFinite(C.viab) ? ` · viability ${fmt(C.viab, 1)}%` : ""}${isFinite(Q.vol) ? ` · suspension ${cntVol(Q.vol)}` : ""}`);
+  // the volume goes last on the line: the app on the computer reads the start of it
+  const volTxt = x => `; ${cntVol(x.seedMl)} ${ccPerUnit(x.r, x.f)}${x.volTyped ? ` (recommended ${cntVol(x.f.seedMl)})` : ""}`;
   Q.rows.filter(x => x.ready).forEach(x => {
-    if (x.r.kind === "format") L.push(`${x.f.name}: ${x.wells} ${ccUnits(x.f)} × ${cntGroup(x.per)} cells per ${ccUnit(x.f)}; mix ${cntVol(x.mixMl)} = ${cntVol(x.suspMl)} cells + ${cntVol(x.mediumMl)} medium`);
-    else L.push(`${x.f.name} (keep the line): ${x.r.mode === "split" ? `split 1:${x.split}` : `${cntSci(x.target)} cells/mL`}; ${cntVol(x.suspMl)} cells + ${cntVol(x.mediumMl)} medium`);
+    if (x.r.kind === "format") L.push(`${x.f.name}: ${x.wells} ${ccUnits(x.f)} × ${cntGroup(x.per)} cells per ${ccUnit(x.f)}; mix ${cntVol(x.mixMl)} = ${cntVol(x.suspMl)} cells + ${cntVol(x.mediumMl)} medium${volTxt(x)}`);
+    else L.push(`${x.f.name} (keep the line): ${x.r.mode === "split" ? `split 1:${x.split}` : `${cntSci(x.target)} cells/mL`}; ${cntVol(x.suspMl)} cells + ${cntVol(x.mediumMl)} medium${volTxt(x)}`);
   });
   if (Q.rows.some(x => x.ready) && isFinite(Q.leftMl)) L.push(Q.leftMl < 0 ? "Left: none" : `Left: ${cntVol(Q.leftMl)} (${cntSci(Q.leftCells)} cells)`);
   ccAllIssues(Q).forEach(([, t]) => L.push(`Check: ${t}`));
@@ -93,7 +115,14 @@ function ccAllIssues(Q) { const out = [...Q.issues];
 const ccIss = list => list.length ? list.map(([lv, t]) => `<div class="callout ${lv === "bad" ? "bad" : "warn"}">${esc(t)}</div>`).join("") : "";
 function ccFormatOptions(r) {
   const fl = (CC_DATA.formats || []).filter(f => r.kind === "flask" ? (f.kind === "flask" || f.kind === "dish") : true);
-  return `<option value="">${r.kind === "flask" ? "Choose the flask…" : "Choose a format…"}</option>` + fl.map(f => `<option value="${esc(f.id)}" ${f.id === r.fmt ? "selected" : ""}>${esc(f.name)} · ${cntVol(f.seedMl)}${ccIsWell(f) ? " per well" : ""}</option>`).join("");
+  return `<option value="">${r.kind === "flask" ? "Choose the flask…" : "Choose a format…"}</option>` + fl.map(f => `<option value="${esc(f.id)}" ${f.id === r.fmt ? "selected" : ""}>${esc(f.name)}</option>`).join("");
+}
+// the volume box, filled with the recommended volume; beside it, what is recommended and the way back to it
+function ccVolHTML(r, i, f) {
+  return !f ? "" : `<div class="cc-grid">
+      <label class="cc-field">Volume ${ccPerUnit(r, f)} (${ccVolUnit(f)})<input class="cc-big cc-vol" data-cc="rows.${i}.vol" value="${esc(ccStrip(r.vol) ? r.vol : ccVolNum(f))}" inputmode="decimal" enterkeyhint="done"></label>
+      <div class="cc-rec" id="cc-rec-${i}"></div>
+    </div>`;
 }
 function ccRowHTML(r, i) {
   const f = ccFormat(r.fmt), unit = ccUnit(f), del = `<button type="button" class="ghost del cc-x" data-ccact="delRow" data-i="${i}" aria-label="Remove this row">✕</button>`;
@@ -104,6 +133,7 @@ function ccRowHTML(r, i) {
       <button type="button" class="${r.mode === "conc" ? "primary" : ""}" aria-pressed="${r.mode === "conc"}" data-ccact="mode" data-i="${i}" data-v="conc">Cells/mL</button></div>
     ${r.mode === "split" ? `<label class="cc-field cc-inline">Split 1 :<input class="cc-big cc-short" data-cc="rows.${i}.split" value="${esc(r.split)}" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" aria-label="Split ratio, 1 to"></label>`
       : `<label class="cc-field">Cells/mL in the flask<input class="cc-big" data-cc="rows.${i}.conc" value="${esc(r.conc)}" inputmode="numeric" pattern="[0-9]*" placeholder="e.g. 200000" enterkeyhint="done"></label><div class="cc-echo" id="cc-echo-${i}"></div>`}
+    ${ccVolHTML(r, i, f)}
     <div id="cc-out-${i}"></div></div>`;
   return `<div class="card cc-row"><div class="cc-head"><h2>${f ? esc(f.name) : "Format"}</h2>${del}</div>
     <label class="cc-field">Format<select data-cc="rows.${i}.fmt" data-re>${ccFormatOptions(r)}</select></label>
@@ -112,6 +142,7 @@ function ccRowHTML(r, i) {
       <label class="cc-field">Cells per ${unit}<input class="cc-big" data-cc="rows.${i}.perWell" value="${esc(r.perWell)}" inputmode="numeric" pattern="[0-9]*" placeholder="e.g. 40000" enterkeyhint="done"></label>
     </div>
     <div class="cc-echo" id="cc-echo-${i}"></div>
+    ${ccVolHTML(r, i, f)}
     <div id="cc-out-${i}"></div></div>`;
 }
 function ccSquaresHTML() {
@@ -181,13 +212,17 @@ function ccRenderOut() {
       echo.innerHTML = !ccStrip(v) ? "" : !isFinite(n) ? `<span class="chip warn">not a number of cells</span>`
         : x.r.kind === "format" ? `<b>= ${cntSci(n)} per ${ccUnit(x.f)}</b>${isFinite(x.cm2) ? `<span class="note"> · ≈ ${cntSci(x.cm2)} cells/cm² (${x.f.areaCm2} cm²)</span>` : ""}` : `<b>= ${cntSci(n)} cells/mL</b>`; }
     if (!x.f) { out.innerHTML = ""; return; }
-    if (!x.ready) { out.innerHTML = `<div class="note">${x.r.kind === "format" ? "Type the wells and the cells per " + ccUnit(x.f) + "." : x.r.mode === "split" ? (x.split >= 1 ? "Type the suspension volume above." : "Type the split (1 : N).") : "Type the cells/mL."}</div>`; return; }
+    const rec = $(`#cc-rec-${i}`), recHTML = x.volTyped ? `<button type="button" data-ccact="volBack" data-i="${i}">Back to ${ccVolNum(x.f)}&nbsp;${ccVolUnit(x.f)}</button>` : `<span class="note">the recommended volume; type another if you need it</span>`;
+    if (rec && rec._html !== recHTML) { rec.innerHTML = recHTML; rec._html = recHTML; }
+    if (!(x.seedMl > 0)) { out.innerHTML = `<div class="note">Type the volume ${ccPerUnit(x.r, x.f)}, in ${ccVolUnit(x.f)}.</div>`; return; }
+    if (!x.ready) { out.innerHTML = `<div class="note">${x.r.kind === "format" ? "Type the wells and the cells per " + ccUnit(x.f) + "." : x.r.mode === "split" ? (x.split >= 1 ? "Type the suspension volume above." : "Type the split (1 : N).") : "Type the cells/mL."}</div>${ccIss(x.issues)}`; return; }
     const pip = Q.has ? `<div class="cc-pip">${cntVol(x.suspMl)} cells</div><div class="cc-pip">+ ${cntVol(x.mediumMl)} medium</div>` : `<div class="note">Type the count to get the volumes.</div>`;
     let head, tail;
     if (x.r.kind === "format") { head = `Mix ${cntVol(x.mixMl)} (${x.wells} × ${cntVol(x.seedMl)} + ${cntExtraPct()}%) · ${cntSci(x.cells)} cells`; tail = `then ${cntVol(x.seedMl)} per ${ccUnit(x.f)}`; }
     else if (x.r.mode === "split") { head = `1/${x.split} of the ${cntVol(Q.vol)} suspension`; tail = pass ? `new flask: P${pass.seeded}` : ""; }
     else { head = `${cntSci(x.cells)} cells in ${cntVol(x.seedMl)}`; tail = pass ? `new flask: P${pass.seeded}` : ""; }
     const pipOut = x.r.kind === "flask" && x.r.mode === "split" ? `<div class="cc-pip">${cntVol(x.suspMl)} cells</div><div class="cc-pip">+ ${cntVol(x.mediumMl)} medium</div>` : pip;
+    if (x.volTyped) tail += `${tail ? " · " : ""}recommended volume: ${cntVol(x.f.seedMl)}`;
     out.innerHTML = `<div class="cc-out"><div class="note">${esc(head)}</div>${pipOut}${tail ? `<div class="note">${esc(tail)}</div>` : ""}</div>${ccIss(x.issues)}`;
   });
   // what's left, the pipetting list, the text
@@ -196,7 +231,7 @@ function ccRenderOut() {
   $("#cc-left").innerHTML = `<div class="cc-field">Left in the tube</div><div class="cc-left-num">${Q.leftMl < 0 ? "none" : `${cntVol(Q.leftMl)} · ${cntSci(Q.leftCells)} cells`}</div>${Q.short ? `<div class="callout bad">${esc(Q.short)}</div>` : ""}`;
   const medium = done.reduce((a, x) => a + (isFinite(x.mediumMl) ? x.mediumMl : 0), 0);
   $("#cc-pipette").hidden = !(Q.has && done.length);
-  $("#cc-pipette").innerHTML = `<h2>To pipette</h2>${done.map(x => `<div class="cc-pipe-row"><span>${esc(x.f.name)}${x.r.kind === "flask" && x.r.mode === "split" ? ` (1:${x.split})` : ""}</span><span class="num"><b>${cntVol(x.suspMl)}</b> + ${cntVol(x.mediumMl)}</span></div>`).join("")}
+  $("#cc-pipette").innerHTML = `<h2>To pipette</h2>${done.map(x => `<div class="cc-pipe-row"><span>${esc(x.f.name)}${x.r.kind === "flask" && x.r.mode === "split" ? ` (1:${x.split})` : ""}<br><span class="note">${cntVol(x.seedMl)} ${ccPerUnit(x.r, x.f)}</span></span><span class="num"><b>${cntVol(x.suspMl)}</b> + ${cntVol(x.mediumMl)}</span></div>`).join("")}
     <div class="cc-pipe-row"><span class="note">Medium in total</span><span class="num">${cntVol(medium)}</span></div><div class="note">cells (bold) + medium; plate mixes include +${cntExtraPct()}%</div>`;
   $("#cc-text").textContent = ccText(Q);
   // the bar at the bottom: always in sight while scrolling to the rows
@@ -220,6 +255,7 @@ const CC_ACTIONS = {
   viability(d, el) { CC.viability = el.checked; ccSave(); ccRenderInputs(); },
   keepOn(d, el) { CC.keepOn = el.checked; ccSave(); ccWake(); },
   mode(d) { CC.rows[+d.i].mode = d.v; ccSave(); ccRenderInputs(); },
+  volBack(d) { CC.rows[+d.i].vol = ""; ccSave(); ccRenderInputs(); },
   addRow(d) { CC.rows.push(ccRowBlank(d.v)); ccSave(); ccRenderInputs(); const all = document.querySelectorAll(".cc-row"); all[all.length - 1].scrollIntoView({ block: "center" }); },
   delRow(d) { CC.rows.splice(+d.i, 1); ccSave(); ccRenderInputs(); },
   async clear() { if (!await ask("Clear the count and every row, for a new count?", "Clear everything", "Keep this count")) return; const keep = CC.keepOn; CC = ccBlank(); CC.keepOn = keep; ccSave(); ccRenderInputs(); window.scrollTo(0, 0); },
@@ -235,8 +271,13 @@ function ccWire() {
   root.addEventListener("input", e => { const k = e.target.dataset.cc; if (!k) return;
     const path = k.split("."); let o = CC; for (let i = 0; i < path.length - 1; i++) o = o[path[i]];
     o[path[path.length - 1]] = e.target.value;
+    if (/^rows\.\d+\.fmt$/.test(k)) o.vol = "";   // another format: back to its own recommended volume
     if (/^(live|dead)\./.test(k)) CC.at = new Date().toISOString();   // the time of the count
     ccSave(); if (e.target.dataset.re !== undefined) ccRenderInputs(); else ccRenderOut(); });
+  // the volume box: a tap selects the number, so typing replaces it; left empty, it shows the recommended volume again
+  root.addEventListener("focusin", e => { const t = e.target; if (t.classList.contains("cc-vol")) setTimeout(() => { if (document.activeElement === t) t.select(); }, 0); });
+  root.addEventListener("focusout", e => { const t = e.target; if (!t.classList.contains("cc-vol") || ccStrip(t.value)) return;
+    const r = CC.rows[+t.dataset.cc.split(".")[1]], f = r && ccFormat(r.fmt); if (f) t.value = ccVolNum(f); });
   root.addEventListener("click", e => { const b = e.target.closest("[data-ccact]"); if (b && CC_ACTIONS[b.dataset.ccact]) CC_ACTIONS[b.dataset.ccact](b.dataset, b); });
   // Enter (or "next" on a phone keyboard) moves to the next square
   root.addEventListener("keydown", e => { if (e.key !== "Enter" || !e.target.classList.contains("cc-sq")) return; e.preventDefault();

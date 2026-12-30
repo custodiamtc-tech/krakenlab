@@ -19,6 +19,7 @@ input.cc-big.cc-short { width: 110px; } input.cc-big.cc-mid { height: 52px; font
 .cc-echo { font: 16px var(--font-mono); text-align: right; min-height: 1em; }
 .cc-out { background: var(--accent-soft); border-radius: 3px; padding: 12px; display: grid; gap: 4px; }
 .cc-pip { font: 700 23px var(--font-mono); font-variant-numeric: tabular-nums; }
+.cc-rec { align-self: end; min-height: 58px; display: grid; align-items: center; } .cc-rec button { width: 100%; }
 .cc-left-num { font: 600 20px var(--font-mono); }
 .cc-sec { margin: 6px 4px 0; }
 .cc-x { min-height: 48px; min-width: 48px; font-size: 18px; }
