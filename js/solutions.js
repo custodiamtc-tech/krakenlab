@@ -138,6 +138,27 @@ function slDilute() {
   SL_TEXT.dilute = `${slVol(v2)} of ${slF(c2, 4)} ${u2} from ${slF(c1, 4)} ${u1}: ${slVol(r.v1)} stock + ${slVol(r.diluent)} diluent (1:${slF(r.factor, 4)}).`;
 }
 
+/* The two cards for a row of tubes show the same table (Carlos 2026-12-30: "put it exactly like this in the app"): what goes into
+   each tube, what is made, what the next tube takes and what is left. Taken minus given is there to be checked by eye. */
+const SL_BIG = 3;   // times the volume kept: above this the first tubes of a tight series get large
+function slRow(r, u, dilName) {   // r: SOL.serial or SOL.serialList; dilName(tube): the diluent of that tube, "" = none typed
+  const own = r.first.stock != null, withName = (ml, nm) => nm ? `${slVol(ml)} ${nm}` : slVol(ml);
+  const cells = r.tubes.map(t => [String(t.i),
+    t.i > 1 ? t.vehicle ? "diluent only" : `${slVol(t.fromPrev)} from tube ${t.i - 1}` : own ? `${slVol(r.first.stock)} stock` : `${slVol(r.first.total)} starting solution`,
+    t.i > 1 ? withName(t.diluent, dilName(t)) : own ? withName(r.first.diluent, dilName(t)) : "–",
+    slVol(t.total), t.gives ? slVol(t.gives) : "0", slVol(t.total - t.gives), t.vehicle ? "0 (vehicle)" : slF(t.conc, 4)]);
+  const head = ["Tube", "Take", "Diluent", "Made", "Gives to next", "Keeps", u === "×" ? "Concentration (×)" : u];
+  const html = `<div class="table-wrap"><table class="sl-tubes"><thead><tr>${head.map((h, i) => `<th${i > 1 ? ' class="num"' : ""}>${slEsc(h)}</th>`).join("")}</tr></thead><tbody>${cells.map(c => `<tr>${c.map((x, i) => `<td${i > 1 ? ' class="num"' : ""} data-h="${x === "0 (vehicle)" ? "" : slEsc(head[i])}">${i === 5 ? `<b>${slEsc(x)}</b>` : slEsc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  const w = [], tiny = [r.first.stock, r.first.diluent, ...r.tubes.flatMap(t => [t.fromPrev, t.diluent])];
+  if (tiny.some(x => x != null && SOL.tooSmall(x))) w.push(SL_TINY);
+  const big = r.tubes.filter(t => t.total > SL_BIG * t.keeps * (1 + 1e-9));
+  if (big.length) w.push(`Tube${big.length > 1 ? "s" : ""} ${big.map(t => t.i).join(", ")}: more than ${SL_BIG} times the volume kept has to be made, because the steps are small. Check that it fits the tube, or make some of the later tubes from the stock instead.`);
+  return { head, cells, html, w };
+}
+// the same row in words, for programs that take no tables
+const slRowText = (r, u, dil) => r.tubes.slice(1).map(t => (t.vehicle ? `Tube ${t.i} (vehicle): ${slVol(t.diluent)} ${dil} only` : `Tube ${t.i} (${slF(t.conc, 4)} ${u}, 1:${slF(t.factor, 3)}): ${slVol(t.fromPrev)} from tube ${t.i - 1} + ${slVol(t.diluent)} ${dil}`) + (t.gives ? `; ${slVol(t.gives)} goes to tube ${t.i + 1}.` : "."));
+const slRowFirst = (r, u, sc, dil) => (r.first.stock != null ? `${slVol(r.first.stock)} of the ${slF(sc, 4)} ${u} stock + ${slVol(r.first.diluent)} ${dil}` : `${slVol(r.first.total)} of the starting solution`) + (r.tubes[0].gives ? `; ${slVol(r.tubes[0].gives)} goes to tube 2.` : ".");
+
 function slSerial() {
   const s = slNum(slV("sc")), u = slV("scu"), f = slNum(slV("sf")), n = Math.round(slNum(slV("sn")) || 0), vol = slVolMl(slNum(slV("sv")), slV("svu")), out = slEl("sres");
   const fromStock = slEl("sstock").checked, sc = slNum(slV("ssc"));
@@ -145,13 +166,10 @@ function slSerial() {
   if (!(s > 0) || !(f > 1) || !(n >= 1) || !(vol > 0)) { out.innerHTML = `<p class="note">Enter the first concentration, a factor above 1, the number of tubes and the volume each tube keeps.</p>`; SL_TEXT.serial = ""; return; }
   if (n > 30) { out.innerHTML = `<p class="note">At most 30 tubes.</p>`; SL_TEXT.serial = ""; return; }
   let r; try { r = SOL.serial(s, f, n, vol, fromStock && sc > 0 ? { stockConc: sc } : {}); } catch (e) { out.innerHTML = `<div class="callout warn">${slEsc(e.message[0].toUpperCase() + e.message.slice(1))}.</div>`; SL_TEXT.serial = ""; return; }
-  const w = []; if (SOL.tooSmall(r.t) || (r.first.stock != null && SOL.tooSmall(r.first.stock))) w.push(SL_TINY);
-  const firstTxt = r.first.stock != null ? `${slVol(r.first.stock)} of the ${slF(sc, 4)} ${u} stock + ${slVol(r.first.diluent)} diluent` : `${slVol(r.first.total)} of the starting solution`;
-  const rows = r.tubes.map(t => `<tr><td>${t.i}</td><td class="num">${slF(t.conc, 4)} ${slEsc(u)}</td><td>${t.i === 1 ? slEsc(firstTxt) : slVol(t.fromPrev) + " from tube " + (t.i - 1)}</td><td class="num">${t.i === 1 ? "" : slVol(t.diluent)}</td></tr>`).join("");
-  out.innerHTML = `<p class="sl-big">Transfer <b>${slVol(r.t)}</b> into <b>${slVol(vol)}</b> of diluent, tube after tube</p>
-    <div class="table-wrap"><table><thead><tr><th>Tube</th><th class="num">Concentration</th><th>Put in</th><th class="num">Diluent</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="note">Mix each tube before taking from it. Every tube keeps ${slVol(vol)}${n > 1 ? `; take ${slVol(r.t)} out of the last tube and discard it, or it keeps ${slVol(vol + r.t)}` : ""}. Diluent needed: ${slVol(vol * (n - 1) + (r.first.diluent || 0))}.</p>` + slWarn(w);
-  SL_TEXT.serial = [`Serial dilution 1:${slF(f, 4)}, ${n} tubes, each keeps ${slVol(vol)}. Tube 1 (${slF(s, 4)} ${u}): ${firstTxt}.`, ...r.tubes.slice(1).map(t => `Tube ${t.i} (${slF(t.conc, 4)} ${u}): ${slVol(t.fromPrev)} from tube ${t.i - 1} + ${slVol(t.diluent)} diluent.`)].join("\n");
+  const T = slRow(r, u, () => ""), own = r.first.stock != null, many = `${n} tube${n > 1 ? "s" : ""}`;
+  out.innerHTML = `<p class="sl-big">${many}, 1:${slF(f, 4)} each step, each keeping <b>${slVol(vol)}</b></p>${T.html}
+    <p class="note">${own ? `Stock: ${slF(sc, 4)} ${slEsc(u)}. ` : ""}Mix each tube before taking from it. Diluent needed: ${slVol(r.diluent)}.</p>` + slWarn(T.w);
+  SL_TEXT.serial = [`Serial dilution 1:${slF(f, 4)}, ${many}, each keeps ${slVol(vol)}. Tube 1 (${slF(s, 4)} ${u}): ${slRowFirst(r, u, sc, "diluent")}`, ...slRowText(r, u, "diluent")].join("\n");
 }
 
 /* A series from a typed list of concentrations: each step has its own factor (SOL.serialList).
@@ -168,28 +186,16 @@ function slSeries() {
   if (!(vol > 0)) { out.innerHTML = `<p class="note">Type the volume each tube keeps.</p>`; SL_TEXT.series = ""; return; }
   let r; try { r = SOL.serialList(list, vol, fromStock && sc > 0 ? { stockConc: sc, solvent: solv, limitPct: lim } : {}); }
   catch (e) { out.innerHTML = `<div class="callout warn">${slEsc(e.message[0].toUpperCase() + e.message.slice(1))}.</div>`; SL_TEXT.series = ""; return; }
-  const w = [];
-  if (r.tubes.some(t => t.fromPrev != null && SOL.tooSmall(t.fromPrev)) || (r.first.stock != null && SOL.tooSmall(r.first.stock))) w.push(SL_TINY);
-  const big = r.tubes.filter(t => t.factor != null && t.factor < 1.5);
-  // a step below 1:1.5 means transferring more than twice what the tube keeps
-  if (big.length) w.push(`Tube${big.length > 1 ? "s" : ""} ${big.map(t => t.i).join(", ")}: a step under 1:1.5 needs a transfer larger than twice the volume kept. Make those tubes from the stock instead, or keep a smaller volume.`);
-  const firstTxt = r.first.stock != null ? `${slVol(r.first.stock)} of the ${slF(sc, 4)} ${u} stock + ${slVol(r.first.diluent)} plain diluent`
-    : `${slVol(r.first.total)} of the starting solution at ${slF(r.tubes[0].conc, 4)} ${u}`;
-  const rows = r.tubes.map(t => `<tr><td>${t.i}</td><td class="num">${t.vehicle ? "0 (vehicle)" : slF(t.conc, 4) + " " + slEsc(u)}</td>
-      <td class="num">${t.factor ? "1:" + slF(t.factor, 3) : ""}</td>
-      <td>${t.i === 1 ? slEsc(firstTxt) : t.vehicle ? "diluent only" : slVol(t.fromPrev) + " from tube " + (t.i - 1)}</td>
-      <td class="num">${t.i === 1 ? "" : slVol(t.diluent)}</td>
-      <td class="num">${slVol(t.total)}</td></tr>`).join("");
-  const S = r.solvent;
+  const S = r.solvent, own = r.first.stock != null, matched = S ? `diluent + ${slF(S.pct, 3)}% ${S.name}` : "";
+  const T = slRow(r, u, t => S ? t.i > 1 ? `+ ${slF(S.pct, 3)}% ${S.name}` : "plain" : ""), w = T.w;
   out.innerHTML = `<p class="sl-big">${r.tubes.length} tubes${r.vehicle ? " (the last one is the vehicle)" : ""}, each keeping <b>${slVol(vol)}</b></p>
-    <div class="table-wrap"><table><thead><tr><th>Tube</th><th class="num">Concentration</th><th class="num">Step</th><th>Put in</th><th class="num">Diluent</th><th class="num">Holds</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="note">Mix each tube before taking from it. “Holds” is what a tube contains while it is used: what it keeps plus what it passes on. Diluent needed: ${slVol(r.diluentPlain + r.diluentMatched)}.</p>
+    ${T.html}
+    <p class="note">${own ? `Stock: ${slF(sc, 4)} ${slEsc(u)}${solv ? ` in ${slEsc(solv)}` : ""}. ` : ""}Mix each tube before taking from it. Diluent needed: ${slVol(r.diluentPlain + r.diluentMatched)}.</p>
     ${S ? `<div class="callout ${S.overLimit ? "bad" : ""}"><b>${slEsc(S.name)} ${slF(S.pct, 3)}%</b> in every tube${S.limitPct ? S.overLimit ? ` — above the ${slF(S.limitPct, 3)}% you set.` : ` (under the ${slF(S.limitPct, 3)}% you set).` : "."}
       <div>Hold it constant with <b>two diluents</b>: plain diluent for tube 1 (${slVol(r.diluentPlain)}), and diluent containing <b>${slF(S.pct, 3)}% ${slEsc(S.name)}</b> for tubes 2 onwards and the vehicle (${slVol(r.diluentMatched)}).</div>
       <div class="note">Tube 1 gets its solvent from the stock itself. If the solvent went into tube 1's diluent as well it would end up at about twice this figure. Without the matched diluent the solvent falls with the dose, so the lowest tube sees far less of it than the highest and the vehicle control matches none of them.</div></div>` : ""}` + slWarn(w);
-  SL_TEXT.series = [`Dilution series, ${r.tubes.length} tubes, each keeps ${slVol(vol)}. Tube 1 (${slF(r.tubes[0].conc, 4)} ${u}): ${firstTxt}.`,
-    ...r.tubes.slice(1).map(t => t.vehicle ? `Tube ${t.i} (vehicle): ${slVol(t.diluent)} diluent only.`
-      : `Tube ${t.i} (${slF(t.conc, 4)} ${u}, 1:${slF(t.factor, 3)}): ${slVol(t.fromPrev)} from tube ${t.i - 1} + ${slVol(t.diluent)} diluent.`),
+  SL_TEXT.series = [`Dilution series, ${r.tubes.length} tubes, each keeps ${slVol(vol)}. Tube 1 (${slF(r.tubes[0].conc, 4)} ${u}): ${slRowFirst(r, u, sc, "plain diluent")}`,
+    ...slRowText(r, u, matched || "diluent"),
     ...(S ? [`${S.name} ${slF(S.pct, 3)}% in every tube: plain diluent for tube 1, diluent with ${slF(S.pct, 3)}% ${S.name} for tubes 2 onwards and the vehicle.`] : [])].join("\n");
 }
 

@@ -1,7 +1,7 @@
 /* The cell count screen: made for the phone, used at the microscope before going to the hood.
    What is typed is kept in this browser only (CC_KEY); nothing is sent anywhere. The inputs are drawn once (and again
    when the shape changes: a row, a chamber, viability); the results redraw on every key, so typing never loses the cursor. */
-const APP_VERSION = "1.3";
+const APP_VERSION = "1.4";
 const CC_KEY = "bench-tools.cellcount";
 
 const $ = (s, r = document) => r.querySelector(s);

@@ -2,7 +2,7 @@
    and, when there is a connection, refreshed in the background. When this file changes (its CACHE name changes),
    every file is fetched again and the old copy is deleted. Only this site's own files are kept: links to other
    sites are left to the browser. */
-const CACHE = "krakenlab-1.3";
+const CACHE = "krakenlab-1.4";
 const FILES = ["./", "css/base.css", "css/cellcount.css", "css/tools.css", "fonts/inter.woff2", "icons/krakenlab-192.png", "icons/krakenlab-512.png", "icons/krakenlab-maskable-512.png", "icons/krakenlab-touch-180.png", "icons/oct/black.png", "icons/oct/blue.png", "icons/oct/green.png", "icons/oct/purple.png", "icons/oct/red.png", "icons/oct/yellow.png", "index.html", "js/base.js", "js/cellcount.js", "js/content.js", "js/count.js", "js/data.js", "js/links.js", "js/offline.js", "js/protocols.js", "js/recipes.js", "js/sol.js", "js/solutions.js", "js/theme.js", "manifest.webmanifest", "tools/cellcount.html", "tools/links.html", "tools/protocols.html", "tools/recipes.html", "tools/solutions.html"];
 
 self.addEventListener("install", e => {

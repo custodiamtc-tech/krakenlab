@@ -77,6 +77,21 @@ a.back { display: inline-flex; align-items: center; min-height: 48px; padding-ri
 .sl-result { padding: 10px 12px; border-radius: 3px; background: var(--accent-soft); min-height: 2.5em; }
 .sl-result:empty { display: none; }
 .sl-big { font-size: 20px; margin: 0 0 4px; }
+/* A row of tubes: seven columns. They get the whole width; on a phone each tube is its own block, so nothing has to be looked for sideways. */
+@media (min-width: 621px) { #sl-card-serial, #sl-card-series { grid-column: 1 / -1; } .sl-tubes td:not(:nth-child(3)) { white-space: nowrap; } }
+@media (max-width: 620px) {
+  .sl-tubes, .sl-tubes tbody { display: block; }
+  .sl-tubes thead { display: none; }
+  .sl-tubes tr { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .sl-tubes td, .sl-tubes td.num { grid-column: span 2; padding: 0; border: 0; text-align: left; font-family: inherit; }
+  .sl-tubes td::before { content: attr(data-h); display: block; font-size: 13px; color: var(--muted); }
+  .sl-tubes td:nth-child(1), .sl-tubes td:nth-child(7) { order: -1; font-weight: 600; font-size: 18px; }
+  .sl-tubes td:nth-child(1)::before { content: "Tube "; display: inline; font-size: inherit; color: inherit; }
+  .sl-tubes td:nth-child(7) { grid-column: span 4; text-align: right; }
+  .sl-tubes td:nth-child(7)::before { content: none; }
+  .sl-tubes td:nth-child(7)::after { content: " " attr(data-h); }
+  .sl-tubes td:nth-child(2), .sl-tubes td:nth-child(3) { grid-column: span 3; }
+}
 .sl-btable input, .sl-btable select { font-size: 16px; min-height: 48px; }
 .sl-amt { white-space: nowrap; }
 .warn-text { color: var(--warn); }
